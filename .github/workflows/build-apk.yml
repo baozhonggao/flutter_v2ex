@@ -105,7 +105,7 @@ jobs:
 
       - name: 构建 APK（release，arm64）
         run: |
-          flutter pub get
+          flutter pub get --enforce-lockfile
           flutter build apk --release --target-platform android-arm64
 
       - name: 上传 APK

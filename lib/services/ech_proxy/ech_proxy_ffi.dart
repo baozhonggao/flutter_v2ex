@@ -81,16 +81,16 @@ class EchProxyFfi {
               )
               .asFunction();
       // 以下为可选符号，旧版原生库可能没有
-      _getEmbeddedCaPem = _lookupOptional<_StringNative, _StringDart>(
+      _getEmbeddedCaPem = _lookupOptionalString(
         'doh_proxy_get_embedded_ca_pem',
       );
-      _takeAccelUpdate = _lookupOptional<_StringNative, _StringDart>(
+      _takeAccelUpdate = _lookupOptionalString(
         'doh_proxy_take_accel_update',
       );
-      _selectStatus = _lookupOptional<_StringNative, _StringDart>(
+      _selectStatus = _lookupOptionalString(
         'doh_proxy_select_status',
       );
-      _selectRerace = _lookupOptional<_IntNative, _IntDart>(
+      _selectRerace = _lookupOptionalInt(
         'doh_proxy_select_rerace',
       );
       _initialized = true;
@@ -102,9 +102,19 @@ class EchProxyFfi {
     }
   }
 
-  T? _lookupOptional<N extends Function, T extends Function>(String name) {
+  // 不用泛型 helper：NativeFunction<N> 在 N 为类型参数时无法证明是
+  // NativeType 的合法子类型，Dart 编译器会报错。用具体签名各写一个。
+  _StringDart? _lookupOptionalString(String name) {
     try {
-      return _lib!.lookup<NativeFunction<N>>(name).asFunction<T>();
+      return _lib!.lookup<NativeFunction<_StringNative>>(name).asFunction();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  _IntDart? _lookupOptionalInt(String name) {
+    try {
+      return _lib!.lookup<NativeFunction<_IntNative>>(name).asFunction();
     } catch (_) {
       return null;
     }
