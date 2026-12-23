@@ -41,7 +41,7 @@ dependencies:
     dynamic_color: 1.8.1
 
     # ECH 直连原生库 FFI 绑定
-    ffi: ^3.1.2
+    ffi: ^2.1.0
     # 网络请求
     dio: ^5.9.0
     cookie_jar: ^4.0.8
@@ -199,3 +199,10 @@ flutter:
 
 # For details regarding fonts from package dependencies,
 # see https://flutter.dev/custom-fonts/#from-packages
+
+# CI 上 pub get 会把依赖重解析到最新版，dio/html 新版与本项目旧代码不兼容，
+# 钉回 pubspec.lock 里的版本（dio 5.11 新增 DioExceptionType.transformTimeout，
+# html 0.15.8 移除了 flutter_html 3.0.0 用的 matches 方法）
+dependency_overrides:
+  dio: 5.9.0
+  html: 0.15.6
