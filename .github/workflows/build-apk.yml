@@ -1,0 +1,116 @@
+# 构建带 ECH 直连（国内免翻墙访问 V2EX）的 arm64 APK。
+#
+# 仓库组织方式：fluxdo_doh（Rust 核心，V2EX 改造版）作为本仓库的
+# git 子模块挂在 core/doh_proxy（与 CFluxDo 的布局一致，fluxdo_doh 的
+# build.rs 会把生成的 CA 证书拷到 ../../assets/certs 与
+# ../../android/app/src/main/res/raw，即本仓库根目录下）。
+# fork 后需要做的事见仓库根目录 ECH-DIRECT.md。
+name: build-apk-ech
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    paths:
+      - "lib/**"
+      - "android/**"
+      - "pubspec.yaml"
+      - "pubspec.lock"
+      - ".github/workflows/build-apk.yml"
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    env:
+      # 版本全部钉死，避免浮动版本翻车
+      FLUTTER_VERSION: "3.32.0" # 与上游原 workflow 一致
+      JAVA_VERSION: "17"
+      NDK_VERSION: "27.0.12077973" # 与 android/app/build.gradle 的 ndkVersion 一致
+      RUST_TOOLCHAIN: "1.85.0"
+      CARGO_NDK_VERSION: "3.5.4"
+    steps:
+      - name: 检出代码（含 fluxdo_doh 子模块）
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: 检查子模块是否就位
+        run: |
+          if [ ! -f core/doh_proxy/Cargo.toml ]; then
+            echo "::error::core/doh_proxy 子模块不存在。请先按 ECH-DIRECT.md 把 fluxdo_doh 加为子模块（git submodule add <你的 fluxdo_doh fork 地址> core/doh_proxy）"
+            exit 1
+          fi
+
+      - name: 安装系统构建依赖（aws-lc-rs 需要 cmake；build.rs 生成 CA 需要 openssl）
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build pkg-config libssl-dev
+
+      - name: 安装 Rust（钉死版本）+ Android 目标
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: aarch64-linux-android
+
+      - name: 安装 cargo-ndk（钉死版本）
+        run: cargo install cargo-ndk --version ${{ env.CARGO_NDK_VERSION }} --locked
+
+      - name: 安装 Android NDK（钉死版本）
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "ndk;${{ env.NDK_VERSION }}"
+
+      - name: 编译 Rust 核心 libdoh_proxy.so（arm64，ech 特性）
+        working-directory: core/doh_proxy
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/${{ env.NDK_VERSION }}
+        run: |
+          # --platform 24 与 flutter.minSdkVersion（24）对齐；
+          # 只开 ech 特性：browser-tls（BoringSSL 指纹复刻）构建链更重，
+          # V2EX 暂不需要，取舍见 CHANGES-V2EX.md
+          cargo ndk -t arm64-v8a --platform 24 \
+            build --release --features ech --lib
+          mkdir -p ../../android/app/src/main/jniLibs/arm64-v8a
+          cp target/aarch64-linux-android/release/libdoh_proxy.so \
+             ../../android/app/src/main/jniLibs/arm64-v8a/
+          ls -lh ../../android/app/src/main/jniLibs/arm64-v8a/
+
+      - name: 安装 Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: 安装 Flutter（钉死版本）
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: 生成临时签名 keystore
+        # 上游 release 签名指向作者的 vvex.jks，fork 后没有该文件；
+        # 这里生成一次性 keystore 仅供自用安装，签名与官方版本不同、
+        # 不能覆盖安装官方版。正式分发请换成自己的 keystore 并走 Secrets。
+        run: |
+          keytool -genkeypair -v \
+            -keystore "$RUNNER_TEMP/ech-release.jks" \
+            -alias ech -keyalg RSA -keysize 2048 -validity 3650 \
+            -storepass ech-direct -keypass ech-direct \
+            -dname "CN=flutter_v2ex ECH direct, O=self, C=CN"
+          echo "KEYSTORE=$RUNNER_TEMP/ech-release.jks" >> "$GITHUB_ENV"
+          echo "KEYSTORE_PASSWORD=ech-direct" >> "$GITHUB_ENV"
+          echo "KEY_ALIAS=ech" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=ech-direct" >> "$GITHUB_ENV"
+
+      - name: 构建 APK（release，arm64）
+        run: |
+          flutter pub get
+          flutter build apk --release --target-platform android-arm64
+
+      - name: 上传 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: flutter-v2ex-ech-arm64
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error

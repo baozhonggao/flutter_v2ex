@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
+import 'package:flutter_v2ex/services/ech_proxy/ech_proxy_service.dart';
 import 'package:flutter_v2ex/utils/cookie.dart';
 import 'package:get/get.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -94,6 +95,11 @@ class _WebViewState extends State<WebView> {
                       },
                     ),
                     pullToRefreshController: _pullToRefreshController,
+                    // ECH 直连运行时 WebView 经本地代理 MITM，放行代理
+                    // 为 v2ex 域名签发的叶子证书（其余域名不干预）
+                    onReceivedServerTrustAuthRequest: (controller, challenge) =>
+                        EchProxyService.instance
+                            .handleServerTrustAuthRequest(challenge),
                     onWebViewCreated: (controller) async {
                       webViewController = controller;
                     },

@@ -4,7 +4,7 @@ import 'package:flutter_v2ex/http/dio_web.dart';
 import 'package:flutter_v2ex/http/init.dart';
 import 'package:flutter_v2ex/service/local_notice.dart';
 import 'package:flutter_v2ex/utils/hive.dart';
-import 'package:flutter_v2ex/utils/proxy.dart';
+import 'package:flutter_v2ex/services/ech_proxy/ech_proxy_service.dart';
 import 'package:flutter_v2ex/utils/storage.dart';
 import 'package:get_storage/get_storage.dart';
 import 'package:flutter_v2ex/utils/logger.dart';
@@ -49,13 +49,18 @@ class Global {
     } catch (err) {
       logDebug('LocalNoticeService err: ${err.toString()}');
     }
-    // 配置代理
-    CustomProxy().init();
     // 本地存储初始化
     try {
       await GetStorage.init();
     } catch (err) {
       logDebug('GetStorage err: ${err.toString()}');
+    }
+    // ECH 直连：启动本地代理并接管 HttpOverrides（v2ex 域名走 ECH
+    // 直连，其余流量沿用系统代理/直连）。失败不阻塞启动，退回直连。
+    try {
+      await EchProxyService.instance.init();
+    } catch (err) {
+      logDebug('EchProxyService err: ${err.toString()}');
     }
     // Hive初始化 历史浏览box
     await initHive();

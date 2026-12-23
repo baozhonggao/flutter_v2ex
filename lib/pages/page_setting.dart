@@ -6,6 +6,7 @@ import 'package:flutter_v2ex/utils/login.dart';
 import 'package:get/get.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_v2ex/utils/cache.dart';
+import 'package:flutter_v2ex/services/ech_proxy/ech_proxy_service.dart';
 import 'package:flutter_v2ex/utils/storage.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 
@@ -18,6 +19,7 @@ class SettingPage extends StatefulWidget {
 
 class _SettingPageState extends State<SettingPage> {
   late bool autoSign = GStorage().getAutoSign(); // 自动签到
+  late bool echDirect = GStorage().getEchDirect(); // ECH 直连
   late bool materialColor = true; // 动态去色
   late bool linkOpenInApp = GStorage().getLinkOpenInApp();
   late bool loginStatus = GStorage().getLoginStatus();
@@ -154,6 +156,53 @@ class _SettingPageState extends State<SettingPage> {
                   }),
             ),
           ),
+          ListTile(
+            enableFeedback: true,
+            onTap: () async {
+              final value = !echDirect;
+              setState(() => echDirect = value);
+              await EchProxyService.instance.setEnabled(value);
+              if (mounted) setState(() {});
+            },
+            title: const Text('ECH 直连（免翻墙）'),
+            subtitle: Text(
+              echDirect
+                  ? (EchProxyService.instance.isRunning
+                      ? '本地代理运行中 127.0.0.1:${EchProxyService.instance.port}，V2EX 流量经 ECH 直连'
+                      : '代理未运行${EchProxyService.instance.lastError != null ? '：${EchProxyService.instance.lastError}' : ''}')
+                  : '关闭后走系统代理/直连，国内网络可能打不开 V2EX',
+              style: subTitleStyle,
+            ),
+            trailing: Transform.scale(
+              scale: 0.8,
+              child: Switch(
+                  thumbIcon: WidgetStateProperty.resolveWith<Icon?>(
+                      (Set<WidgetState> states) {
+                    if (states.isNotEmpty &&
+                        states.first == WidgetState.selected) {
+                      return const Icon(Icons.done);
+                    }
+                    return null;
+                  }),
+                  value: echDirect,
+                  onChanged: (value) async {
+                    setState(() => echDirect = value);
+                    await EchProxyService.instance.setEnabled(value);
+                    if (mounted) setState(() {});
+                  }),
+            ),
+          ),
+          if (echDirect && EchProxyService.instance.isRunning)
+            ListTile(
+              title: const Text('重新优选节点'),
+              subtitle: Text('切换网络或连不上时，重新竞速挑选 Cloudflare 节点',
+                  style: subTitleStyle),
+              trailing: const Icon(Icons.refresh),
+              onTap: () {
+                final ok = EchProxyService.instance.rerace();
+                SmartDialog.showToast(ok ? '已开始重新优选' : '优选冷却中，稍后再试');
+              },
+            ),
           ListTile(
             onTap: () {
               setState(() {

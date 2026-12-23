@@ -29,7 +29,9 @@ enum StoreKeys {
   tempFs,
   sideslip,
   dragOffset,
-  displayModeType
+  displayModeType,
+  echDirect,
+  echSelectState
 }
 
 class GStorage {
@@ -131,6 +133,18 @@ class GStorage {
   setAutoSign(bool value) => _box.write(StoreKeys.autoSign.toString(), value);
 
   bool getAutoSign() => _box.read<bool>(StoreKeys.autoSign.toString()) ?? true;
+
+  // ECH 直连（国内免翻墙访问 V2EX，默认开）
+  setEchDirect(bool value) => _box.write(StoreKeys.echDirect.toString(), value);
+
+  bool getEchDirect() => _box.read<bool>(StoreKeys.echDirect.toString()) ?? true;
+
+  // ECH 优选状态（赢家节点 + 钥匙，冷启动回灌 Rust 核心）
+  setEchSelectState(String value) =>
+      _box.write(StoreKeys.echSelectState.toString(), value);
+
+  String? getEchSelectState() =>
+      _box.read<String>(StoreKeys.echSelectState.toString());
 
   setEightQuery(bool value) =>
       _box.write(StoreKeys.eightQuery.toString(), value);
