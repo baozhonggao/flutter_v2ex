@@ -128,8 +128,12 @@ class EchProxyFfi {
   ///   即不拉 CFluxDo 作者维护的 linux.do 节点表；
   /// - 不传 doh_routes_url / report_url：不用加速查表、不上报 cfhub；
   /// - mitm_hosts 只含 v2ex.com / v2ex.co，其余域名走隧道；
-  /// - gateway_mode=false：Dio 与 WebView 都走 CONNECT + MITM，
-  ///   不做明文网关改写（flutter_v2ex 的请求层无需改 URL）。
+  /// - gateway_mode=true：必须开。Rust 侧 Selector::new 在非网关模式
+  ///   直接返回 None（select.rs），不开就永远不竞速、没有赢家节点，
+  ///   直连请求只能拿 DoH 明文解析结果 + 明文 SNI 硬连，国内必挂
+  ///   （2026-12-24 真机实测：代理在跑但一直转圈，开 VPN 才通）。
+  ///   网关模式下 CONNECT 仍走 MITM（proxy.rs handle_gateway_connection），
+  ///   Dio / WebView 的代理用法不变，无需改请求层 URL。
   int start({
     String? selectStateJson,
     bool preferIpv6 = false,
@@ -146,7 +150,7 @@ class EchProxyFfi {
       'prefer_ipv6': preferIpv6,
       'ipv6_auto': ipv6Auto,
       'timeout_secs': 30,
-      'gateway_mode': false,
+      'gateway_mode': true,
       'mitm_connect': true,
       'h2_mitm': true,
       'mitm_hosts': ['v2ex.com', 'v2ex.co'],

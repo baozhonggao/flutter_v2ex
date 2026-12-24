@@ -104,6 +104,66 @@ class EchProxyService {
     }
   }
 
+  /// 诊断摘要（多行文本），供设置页展示、用户截图反馈。
+  /// 数据来自 Rust doh_proxy_select_status：阶段、赢家、最近竞速时间、
+  /// 失败原因、ECH 钥匙数、地址族、公共 DoH 候选统计。
+  String diagnosticSummary() {
+    if (!isRunning) return '代理未运行${lastError != null ? '：$lastError' : ''}';
+    final s = selectStatus();
+    if (s == null) return '代理运行中，但读不到优选状态（原生库可能不支持）';
+    if (s['ok'] != true) {
+      return '优选器未启动：${s['error'] ?? '未知'}（竞速不会发生，直连必挂）';
+    }
+    const phaseNames = {
+      'idle': '空闲',
+      'verifying': '校验赢家中',
+      'racing': '竞速中',
+      'ready': '就绪（已有赢家）',
+      'failed': '失败（无赢家）',
+    };
+    final lines = <String>[];
+    final phase = '${s['phase'] ?? '?'}';
+    lines.add('阶段：${phaseNames[phase] ?? phase}${s['busy'] == true ? '（忙碌中）' : ''}');
+    final winner = s['winner'];
+    if (winner is Map) {
+      final ip = '${winner['ip'] ?? '?'}';
+      final family = ip.contains(':') ? 'IPv6' : 'IPv4';
+      lines.add(
+          '赢家节点：$ip（$family，${winner['latency_ms'] ?? '?'}ms，来源 ${winner['source'] ?? '?'}）');
+    } else {
+      lines.add('赢家节点：无');
+    }
+    final lastRace = s['last_race_at'];
+    if (lastRace is num && lastRace > 0) {
+      final dt = DateTime.fromMillisecondsSinceEpoch(lastRace.toInt() * 1000);
+      lines.add('最近竞速：${dt.hour.toString().padLeft(2, '0')}:'
+          '${dt.minute.toString().padLeft(2, '0')}:'
+          '${dt.second.toString().padLeft(2, '0')}');
+    } else {
+      lines.add('最近竞速：从未');
+    }
+    if (s['last_error'] != null) lines.add('最近错误：${s['last_error']}');
+    lines.add('连续失败：${s['fail_streak'] ?? 0} 次 · ECH 钥匙：${s['keys'] ?? 0} 把');
+    final fam = s['family'];
+    if (fam is Map) {
+      lines.add('地址族：偏好 ${fam['pref'] ?? '?'}，本机 '
+          'v4=${fam['local_v4']} v6=${fam['local_v6']}，亲和 ${fam['affinity'] ?? '未定'}');
+    }
+    final doh = s['public_doh'];
+    if (doh is List && doh.isNotEmpty) {
+      var accepted = 0, rejected = 0, negative = 0;
+      for (final e in doh) {
+        if (e is Map) {
+          accepted += (e['accepted'] as num?)?.toInt() ?? 0;
+          rejected += (e['rejected'] as num?)?.toInt() ?? 0;
+          negative += (e['negative'] as num?)?.toInt() ?? 0;
+        }
+      }
+      lines.add('公共DoH候选：采用 $accepted · 投毒拦截 $rejected · 无记录 $negative');
+    }
+    return lines.join('\n');
+  }
+
   void _persistSelectState() {
     final state = _ffi.takeSelectStateJson();
     if (state != null && state.isNotEmpty) {

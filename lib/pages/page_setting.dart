@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_adaptive_scaffold/flutter_adaptive_scaffold.dart';
@@ -30,6 +31,7 @@ class _SettingPageState extends State<SettingPage> {
   late bool sideslip = GStorage().getSideslip();
   // 平台
   String platform = '';
+  Timer? _echDiagTimer; // ECH 诊断栏自动刷新
 
   @override
   void initState() {
@@ -44,6 +46,10 @@ class _SettingPageState extends State<SettingPage> {
     if (Platform.isLinux || Platform.isMacOS || Platform.isWindows) {
       platform = 'desktop';
     }
+    // ECH 诊断栏每 2 秒刷新一次，竞速过程能直接看
+    _echDiagTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      if (mounted && echDirect) setState(() {});
+    });
   }
 
   Future<void> getCacheSize() async {
@@ -85,6 +91,7 @@ class _SettingPageState extends State<SettingPage> {
 
   @override
   void dispose() {
+    _echDiagTimer?.cancel();
     super.dispose();
   }
 
@@ -201,7 +208,18 @@ class _SettingPageState extends State<SettingPage> {
               onTap: () {
                 final ok = EchProxyService.instance.rerace();
                 SmartDialog.showToast(ok ? '已开始重新优选' : '优选冷却中，稍后再试');
+                setState(() {});
               },
+            ),
+          if (echDirect && EchProxyService.instance.isRunning)
+            ListTile(
+              title: const Text('ECH 直连诊断'),
+              subtitle: Text(
+                EchProxyService.instance.diagnosticSummary(),
+                style: subTitleStyle,
+              ),
+              trailing: const Icon(Icons.monitor_heart_outlined),
+              onTap: () => setState(() {}),
             ),
           ListTile(
             onTap: () {
