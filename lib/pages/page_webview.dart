@@ -91,7 +91,7 @@ class _WebViewState extends State<WebView> {
                       url: WebUri(aUrl),
                       headers: const {
                         'Referer':
-                            'https://www.v2ex.com/signin?next=/mission/daily',
+                            'https://edge.v2ex.com/signin?next=/mission/daily',
                       },
                     ),
                     pullToRefreshController: _pullToRefreshController,
@@ -138,10 +138,13 @@ class _WebViewState extends State<WebView> {
                     onLoadStop: (controller, url) async {
                       _endRefreshingSafely();
                       final strUrl = url.toString();
-                      if (strUrl == 'https://www.v2ex.com/#' ||
-                          strUrl == 'https://www.v2ex.com/' ||
-                          strUrl == 'https://www.v2ex.com/2fa#' ||
-                          strUrl == 'https://www.v2ex.com/2fa') {
+                      // 登录成功落点可能是 edge 或 www，两种都认
+                      final landed = Uri.tryParse(strUrl);
+                      final isV2exLanding = landed != null &&
+                          (landed.host == 'edge.v2ex.com' ||
+                              landed.host == 'www.v2ex.com') &&
+                          (landed.path == '/' || landed.path == '/2fa');
+                      if (isV2exLanding) {
                         final cookies =
                             await _cookieManager.getCookies(url: url!);
                         final res = await SetCookie.onSet(cookies, strUrl);

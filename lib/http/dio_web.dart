@@ -424,10 +424,13 @@ class DioRequestWeb {
       if (response.statusCode == 302 || response.statusCode == 303) {
         final locPath = Uri.tryParse(location)?.path ?? location;
         if (locPath.contains('/signin')) {
-          // 失败被重定向回登录页：重新 GET 登录页取服务端错误原话
+          // 失败被重定向回登录页：跟随 Location GET（同 session，
+          // 错误提示在那一页；新开 GET /signin 拿不到 flash 原话，
+          // 2026-12-25 真机只拿到兜底文案就是这个原因）
           String? errorInfo;
           try {
-            final page = await Request().get('/signin',
+            final page = await Request().get(
+                location.startsWith('http') ? location : '/signin',
                 extra: {'ua': 'mob', 'silentError': true});
             errorInfo = _parseSigninError(page.data);
           } catch (_) {}

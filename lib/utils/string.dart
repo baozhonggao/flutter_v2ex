@@ -8,7 +8,11 @@ enum NoticeType { reply, thanksTopic, thanksReply, favTopic } // 消息类型
 const int baseFontSize = 14;
 
 class Strings {
-  static String v2exHost = "https://www.v2ex.com";
+  // V2EX 登录已迁到 edge 子域：GET www/signin 302→edge/signin，
+  // POST www/signin 同样 302→edge/signin 且请求体被丢弃，登录根本
+  // 没被处理；session cookie（PB3_SESSION）也是 edge host-only。
+  // 全站统一走 edge，cookie/验证码/once 才同域（2026-12-25 实测）。
+  static String v2exHost = "https://edge.v2ex.com";
   static String remoteUrl = "https://github.com/guozhigq/flutter_v2ex";
 
   /// 获取本地应用版本号（如 v1.3.0）

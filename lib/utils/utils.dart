@@ -115,7 +115,7 @@ class Utils {
       if (imgUrl.startsWith('//')) {
         imgUrl = 'https:$imgUrl';
       } else {
-        imgUrl = 'https://www.v2ex.com$imgUrl';
+        imgUrl = '${Strings.v2exHost}$imgUrl';
       }
     }
 

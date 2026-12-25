@@ -195,7 +195,7 @@ class EchProxyFfi {
           ],
         },
       ],
-      'preconnect_hosts': ['www.v2ex.com'],
+      'preconnect_hosts': ['edge.v2ex.com', 'www.v2ex.com'],
       // browser_tls：上游握手按 WebView 的 ClientHello 复刻
       // （BoringSSL）。需原生库编译时开启 browser-tls 特性才生效，
       // CI 已改 --features ech,browser-tls；若构建回退 ech-only，
