@@ -10,6 +10,7 @@ import 'package:cookie_jar/cookie_jar.dart';
 import 'package:flutter_v2ex/utils/utils.dart';
 import 'package:flutter_v2ex/utils/string.dart';
 import 'package:flutter_v2ex/http/interceptor.dart';
+import 'package:flutter_v2ex/http/gateway_adapter.dart';
 // import 'package:dio_http_cache/dio_http_cache.dart';
 import 'package:dio_cookie_manager/dio_cookie_manager.dart';
 import 'package:flutter_v2ex/utils/logger.dart';
@@ -72,6 +73,9 @@ class Request {
     );
 
     dio = Dio(options);
+    // ECH 代理运行时 v2ex 请求改走本地网关道（照 CFluxDo），
+    // 代理未运行时适配器原样直发，行为不变
+    dio.httpClientAdapter = GatewayAdapter();
 
     setCookie();
     //添加拦截器
@@ -112,6 +116,7 @@ class Request {
    */
   get(url, {data, cacheOptions, options, cancelToken, extra}) async {
     // extra pc ok , mob error
+    final Options? passedOptions = options;
     Response response;
     Options options;
     String ua = 'mob';
@@ -125,8 +130,14 @@ class Request {
       cacheOptions.headers = {'user-agent': headerUa(ua)};
       options = cacheOptions;
     } else {
-      options = Options();
-      options.headers = {'user-agent': headerUa(ua)};
+      // 调用方传了 options 时保留其 followRedirects / validateStatus 等，
+      // 只补 UA 与 responseType（以前直接丢弃，登录查 /write 的
+      // 不跟随重定向设置根本没生效）
+      options = passedOptions ?? Options();
+      options.headers = {
+        'user-agent': headerUa(ua),
+        ...?options.headers,
+      };
       options.responseType = resType;
     }
     if (extra != null && extra['silentError'] == true) {

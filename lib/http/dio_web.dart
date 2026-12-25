@@ -354,54 +354,105 @@ class DioRequestWeb {
     return loginKeyMap;
   }
 
+  // 登录失败时把服务端原话弹成对话框（toast 太短、截图截不到，
+  // 2026-12-25 真机反馈就是「无响应、验证码刷新」无从定位）
+  static void _showLoginError(String detail) {
+    SmartDialog.dismiss(status: SmartStatus.loading);
+    SmartDialog.show(
+      useSystem: true,
+      animationType: SmartAnimationType.centerFade_otherSlide,
+      builder: (BuildContext context) {
+        return AlertDialog(
+          title: const Text('登录失败'),
+          content: Text(detail),
+          actions: [
+            TextButton(
+                onPressed: () => SmartDialog.dismiss(),
+                child: const Text('确定'))
+          ],
+        );
+      },
+    );
+  }
+
+  // 从登录页 HTML 里提取服务端错误提示（div.problem / ul>li）
+  static String? _parseSigninError(dynamic html) {
+    if (html is! String || html.isEmpty) return null;
+    var document = parse(html);
+    var problem = document.querySelector('div.problem');
+    if (problem != null && problem.text.trim().isNotEmpty) {
+      return problem.text.trim();
+    }
+    for (var li in document.querySelectorAll('#Main ul li, div.box ul li')) {
+      if (li.text.trim().isNotEmpty) return li.text.trim();
+    }
+    return null;
+  }
+
   // 登录
   static Future<String> onLogin(LoginDetailModel args) async {
     SmartDialog.showLoading(msg: '登录中...');
-    Response response;
-    Options options = Options();
-
-    options.contentType = Headers.formUrlEncodedContentType;
-    options.headers = {
-      // 'content-type': 'application/x-www-form-urlencoded',
-      // 必须字段
-      'Referer': '${Strings.v2exHost}/signin',
-      'Origin': Strings.v2exHost,
-      'user-agent':
-          'Mozilla/5.0 (iPhone; CPU iPhone OS 10_3_1 like Mac OS X) AppleWebKit/603.1.30 (KHTML, like Gecko) Version/10.0 Mobile/14E304 Safari/602.1'
-    };
-
-    FormData formData = FormData.fromMap({
+    // 三步同 UA：GET /signin 与验证码用的是 mob UA，POST 以前切成
+    // iPhone UA，会话/once 可能绑 UA，统一回 mob
+    final options = Options(
+      contentType: Headers.formUrlEncodedContentType,
+      // 不跟随重定向：V2EX 登录失败也回 302（跳 edge.v2ex.com/signin），
+      // 成功跳首页/2fa，必须看 Location 判成败。以前把一切 302 当成功，
+      // 失败时去查用户信息查不到就静默刷验证码（2026-12-25 实测复现）
+      followRedirects: false,
+      validateStatus: (status) => status != null && status < 500,
+      headers: {
+        'Referer': '${Strings.v2exHost}/signin',
+        'Origin': Strings.v2exHost,
+        'user-agent': Request().headerUa('mob'),
+      },
+    );
+    // urlencoded 提交（浏览器表单的本来的样子）；以前用 FormData
+    // 实际发的是 multipart，与 contentType 声明不一致
+    final data = {
       args.userNameHash: args.userNameValue,
       args.passwordHash: args.passwordValue,
       args.codeHash: args.codeValue,
       'once': args.once,
-      'next': args.next
-    });
-
-    response =
-        await Request().post('/signin', data: formData, options: options);
-    options.contentType = Headers.jsonContentType; // 还原
-    if (response.statusCode == 302) {
-      // 登录成功，重定向
-      // SmartDialog.dismiss();
-      return await getUserInfo();
-    } else {
-      // 登录失败，去获取错误提示信息
-      var tree = ETree.fromString(response.data);
-      // //*[@id="Wrapper"]/div/div[1]/div[3]/ul/li "输入的验证码不正确"
-      // //*[@id="Wrapper"]/div/div[1]/div[2]/ul/li "用户名和密码无法匹配" 等
-      String? errorInfo;
-      if (tree.xpath('//*[@id="Wrapper"]/div/div[1]/div[3]/ul/li/text()') !=
-          null) {
-        errorInfo = tree
-            .xpath('//*[@id="Wrapper"]/div/div[1]/div[3]/ul/li/text()')![0]
-            .name;
-      } else {
-        errorInfo = tree
-            .xpath('//*[@id="Wrapper"]/div/div[1]/div[2]/ul/li/text()')![0]
-            .name;
+      'next': args.next,
+    };
+    try {
+      final response =
+          await Request().post('/signin', data: data, options: options);
+      final location = response.headers.value('location') ?? '';
+      logDebug('onLogin status=${response.statusCode} location=$location');
+      if (response.statusCode == 302 || response.statusCode == 303) {
+        final locPath = Uri.tryParse(location)?.path ?? location;
+        if (locPath.contains('/signin')) {
+          // 失败被重定向回登录页：重新 GET 登录页取服务端错误原话
+          String? errorInfo;
+          try {
+            final page = await Request().get('/signin',
+                extra: {'ua': 'mob', 'silentError': true});
+            errorInfo = _parseSigninError(page.data);
+          } catch (_) {}
+          _showLoginError(
+              '${errorInfo ?? '服务端拒绝了本次登录（验证码或账号密码不正确）'}\n'
+              '（HTTP ${response.statusCode} → $location）');
+          return 'false';
+        }
+        // 跳首页或 /2fa：再查用户信息确认登录态
+        return await getUserInfo();
       }
-      SmartDialog.showToast(errorInfo!);
+      if (response.statusCode == 200) {
+        final errorInfo = _parseSigninError(response.data);
+        _showLoginError(errorInfo ?? '服务端返回登录页但未给出原因（HTTP 200）');
+        return 'false';
+      }
+      final gwError =
+          response.headers.value('x-cfluxdo-gateway-error');
+      _showLoginError('HTTP ${response.statusCode}'
+          '${gwError != null ? '\n网关错误：$gwError' : ''}'
+          '${location.isNotEmpty ? '\nLocation: $location' : ''}');
+      return 'false';
+    } catch (e) {
+      logDebug('onLogin error: $e');
+      _showLoginError('请求异常：$e');
       return 'false';
     }
   }
@@ -409,19 +460,44 @@ class DioRequestWeb {
   // 获取当前用户信息
   static Future<String> getUserInfo() async {
     logDebug('getUserInfo');
-    var response = await Request().get('/write', extra: {'ua': 'mob'});
-    // SmartDialog.dismiss();
-    if (response.redirects.isNotEmpty) {
-      logDebug('getUserInfo 2fa');
-      // 需要两步验证
-      if (response.redirects[0].location.path == "/2fa") {
-        response = await Request().get('/2fa');
+    // 不跟随重定向：未登录时 /write 回 302 → /signin?next=/write，
+    // 需 2fa 时回 302 → /2fa，看 Location 区分（跟随了就分不清）
+    var response = await Request().get('/write',
+        extra: {'ua': 'mob', 'silentError': true},
+        options: Options(
+          followRedirects: false,
+          validateStatus: (status) => status != null && status < 500,
+        ));
+    final location = response.headers.value('location') ?? '';
+    logDebug('getUserInfo /write status=${response.statusCode} '
+        'location=$location');
+    if (response.statusCode == 302 || response.statusCode == 303) {
+      final locPath = Uri.tryParse(location)?.path ?? location;
+      if (locPath == '/2fa') {
+        response = await Request().get('/2fa', extra: {'ua': 'mob'});
+      } else {
+        // 跳回登录页：登录态没建立
+        SmartDialog.dismiss();
+        return 'false';
       }
     }
     var tree = ETree.fromString(response.data);
-    var elementOfAvatarImg = tree.xpath("//*[@id='menu-entry']/img")?.first;
-    if (elementOfAvatarImg != null &&
-        elementOfAvatarImg.attributes['class'].contains('avatar')) {
+    var avatarNodes = tree.xpath("//*[@id='menu-entry']/img");
+    var elementOfAvatarImg =
+        (avatarNodes != null && avatarNodes.isNotEmpty)
+            ? avatarNodes.first
+            : null;
+    // 头像节点找不到时用登出链接兜底判登录态（页面结构变动不至于误判）
+    final htmlText = response.data is String ? response.data as String : '';
+    final hasSignout = htmlText.contains('/signout?once=');
+    if ((elementOfAvatarImg != null &&
+            elementOfAvatarImg.attributes['class'].contains('avatar')) ||
+        hasSignout) {
+      if (elementOfAvatarImg == null) {
+        GStorage().setLoginStatus(true);
+        SmartDialog.dismiss();
+        return 'true';
+      }
       // 获取用户头像
       String avatar = elementOfAvatarImg.attributes["src"];
       String userName = elementOfAvatarImg.attributes["alt"];
@@ -455,11 +531,21 @@ class DioRequestWeb {
   static Future<String> twoFALOgin(String code) async {
     SmartDialog.showLoading();
     Response response;
-    FormData formData = FormData.fromMap({
-      "once": GStorage().getOnce(),
-      "code": code,
-    });
-    response = await Request().post('/2fa', data: formData);
+    response = await Request().post('/2fa',
+        data: {
+          "once": GStorage().getOnce().toString(),
+          "code": code,
+        },
+        options: Options(
+          contentType: Headers.formUrlEncodedContentType,
+          followRedirects: false,
+          validateStatus: (status) => status != null && status < 500,
+          headers: {
+            'Referer': '${Strings.v2exHost}/2fa',
+            'Origin': Strings.v2exHost,
+            'user-agent': Request().headerUa('mob'),
+          },
+        ));
     // var document = parse(response.data);
     // log(document.body!.innerHtml);
     // var menuBodyNode = document.querySelector("div[id='menu-body']");
@@ -469,11 +555,15 @@ class DioRequestWeb {
     // int once = int.parse(loginOutHref!.split('once=')[1]);
     // GStorage().setOnce(once);
     SmartDialog.dismiss();
-    if (response.statusCode == 302) {
+    final location = response.headers.value('location') ?? '';
+    if ((response.statusCode == 302 || response.statusCode == 303) &&
+        !(Uri.tryParse(location)?.path ?? location).contains('/2fa')) {
       logDebug('成功');
       return 'true';
     } else {
-      SmartDialog.showToast('验证失败，请重新输入');
+      _showLoginError(
+          '${_parseSigninError(response.data) ?? '两步验证失败，请重新输入'}'
+          '\n（HTTP ${response.statusCode} → $location）');
       return 'false';
     }
   }

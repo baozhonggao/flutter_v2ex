@@ -277,8 +277,15 @@ class _LoginPageState extends State<LoginPage> {
                                 loginKey.codeValue = _code!;
                                 // 键盘收起
                                 captchaTextFieldNode.unfocus();
-                                var result =
-                                    await DioRequestWeb.onLogin(loginKey);
+                                String result;
+                                try {
+                                  result =
+                                      await DioRequestWeb.onLogin(loginKey);
+                                } catch (e) {
+                                  // 异常也不能让页面无响应：弹出来并刷验证码
+                                  result = 'false';
+                                  SmartDialog.showToast('登录异常：$e');
+                                }
                                 SmartDialog.dismiss(
                                     status: SmartStatus.loading);
                                 if (!mounted) return;
