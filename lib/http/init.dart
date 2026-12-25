@@ -116,38 +116,36 @@ class Request {
    */
   get(url, {data, cacheOptions, options, cancelToken, extra}) async {
     // extra pc ok , mob error
-    final Options? passedOptions = options;
     Response response;
-    Options options;
+    Options reqOptions;
     String ua = 'mob';
     ResponseType resType = ResponseType.json;
     if (extra != null) {
       ua = extra!['ua'] ?? 'mob';
       resType = extra!['resType'] ?? ResponseType.json;
     }
-    // headerUa(pc) ResponseType.json;
     if (cacheOptions != null) {
       cacheOptions.headers = {'user-agent': headerUa(ua)};
-      options = cacheOptions;
+      reqOptions = cacheOptions;
     } else {
       // 调用方传了 options 时保留其 followRedirects / validateStatus 等，
       // 只补 UA 与 responseType（以前直接丢弃，登录查 /write 的
       // 不跟随重定向设置根本没生效）
-      options = passedOptions ?? Options();
-      options.headers = {
+      reqOptions = options ?? Options();
+      reqOptions.headers = {
         'user-agent': headerUa(ua),
-        ...?options.headers,
+        ...?reqOptions.headers,
       };
-      options.responseType = resType;
+      reqOptions.responseType = resType;
     }
     if (extra != null && extra['silentError'] == true) {
-      options.extra = {'silentError': true};
+      reqOptions.extra = {'silentError': true};
     }
     try {
       response = await dio.get(
         url,
         queryParameters: data,
-        options: options,
+        options: reqOptions,
         cancelToken: cancelToken,
       );
       return response;
