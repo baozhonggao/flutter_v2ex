@@ -9,6 +9,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:flutter_v2ex/utils/storage.dart';
 import 'package:system_proxy/system_proxy.dart';
 
@@ -59,7 +60,19 @@ class EchProxyService {
 
   Future<bool> start() async {
     if (_ffi.isRunning) return true;
-    final port = _ffi.start(selectStateJson: GStorage().getEchSelectState());
+    // browser-tls 指纹模板落盘位置（应用支持目录下，卸载即清，
+    // 与 CFluxDo 一致）；拿不到就传 null，Rust 侧用内存模板
+    String? fingerprintCachePath;
+    try {
+      final dir = await getApplicationSupportDirectory();
+      fingerprintCachePath = '${dir.path}/net/fingerprint_template.json';
+    } catch (_) {
+      fingerprintCachePath = null;
+    }
+    final port = _ffi.start(
+      selectStateJson: GStorage().getEchSelectState(),
+      fingerprintCachePath: fingerprintCachePath,
+    );
     if (port <= 0) {
       debugPrint('[ECH] 代理启动失败: ${_ffi.lastInitError}');
       return false;
@@ -143,7 +156,18 @@ class EchProxyService {
       lines.add('最近竞速：从未');
     }
     if (s['last_error'] != null) lines.add('最近错误：${s['last_error']}');
-    lines.add('连续失败：${s['fail_streak'] ?? 0} 次 · ECH 钥匙：${s['keys'] ?? 0} 把');
+    lines.add('连续失败：${s['fail_streak'] ?? 0} 次 · '
+        'ECH 钥匙：${s['ech_key_count'] ?? s['keys'] ?? 0} 把');
+    // 上一轮竞速细分：候选 0 / 钥匙 0 是收集层问题，
+    // 候选多但通过 0 看失败细分（超时 / TCP / ECH 被拒等）
+    if (s['last_race_candidates'] != null) {
+      lines.add('上轮竞速：候选 ${s['last_race_candidates']} · '
+          '已探 ${s['last_race_probed'] ?? 0} · '
+          '通过 ${s['last_race_passed'] ?? 0}');
+    }
+    if (s['last_race_failure'] != null) {
+      lines.add('失败细分：${s['last_race_failure']}');
+    }
     final fam = s['family'];
     if (fam is Map) {
       lines.add('地址族：偏好 ${fam['pref'] ?? '?'}，本机 '

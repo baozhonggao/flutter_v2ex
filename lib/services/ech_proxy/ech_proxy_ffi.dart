@@ -124,8 +124,18 @@ class EchProxyFfi {
   ///
   /// 配置要点（与 CFluxDo 的差异见 fluxdo_doh/CHANGES-V2EX.md）：
   /// - select_mode=local_atlas：本地竞速优选（候选来自公共 DoH 查大厂
-  ///   Cloudflare 域名 + CF 网段抽样），但不传 atlas_routes_url，
-  ///   即不拉 CFluxDo 作者维护的 linux.do 节点表；
+  ///   Cloudflare 域名 + CF 网段抽样），并传 atlas_routes_url 借用
+  ///   CFluxDo 作者的公共 atlas 服务（无令牌、通用 CF 节点池、附带
+  ///   ECH 钥匙）做预筛候选，排在本地 vendor 候选之前竞速；探测仍
+  ///   校验内层 SNI=www.v2ex.com，atlas 候选对 V2EX 机制可用
+  ///   （2026-12-25 第二轮修复：纯本地随机候选大半国内不通，
+  ///   4s 竞速预算易整轮判负）；
+  /// - 主 DoH 用腾讯 doh.pub（doh_server 与 doh_server_ech 同地址，
+  ///   双 bootstrap 字段都传腾讯节点 IP）：阿里 dns.alidns.com 对
+  ///   www.v2ex.com 的 HTTPS 记录实测间歇污染（无 ech、异站 hint），
+  ///   无 ech 应答还写 60s 负缓存，钥匙池被饿死后竞速直接判
+  ///   "no ech key"、候选根本不探（2026-12-25 双审计实测）；
+  ///   腾讯 doh.pub wire 实测稳定返回带 ech 的正确记录；
   /// - 不传 doh_routes_url / report_url：不用加速查表、不上报 cfhub；
   /// - mitm_hosts 只含 v2ex.com / v2ex.co，其余域名走隧道；
   /// - gateway_mode=true：必须开。Rust 侧 Selector::new 在非网关模式
@@ -138,15 +148,22 @@ class EchProxyFfi {
     String? selectStateJson,
     bool preferIpv6 = false,
     bool ipv6Auto = true,
+    String? fingerprintCachePath,
   }) {
     if (!_initialized && !initialize()) return -1;
     final configJson = jsonEncode({
       'bind_addr': '127.0.0.1',
       'bind_port': 0,
       'enable_doh': true,
-      // DoH 服务器：国内可达的两家做种子，Rust 侧另有内置公共 DoH 池
+      // 主 DoH：腾讯 doh.pub。普通解析与 ECH 钥匙查询同走一家，
+      // bootstrap 传腾讯节点 IP，免系统 DNS 解析 doh.pub 本身；
+      // 阿里只留作 public_doh 种子（其 www.v2ex.com HTTPS 记录
+      // 实测间歇污染，见上方配置要点），Rust 侧另有内置公共 DoH 池
       // （IP 字面量端点）竞速解析大厂域名、取 ECH 钥匙
-      'doh_server': 'https://dns.alidns.com/dns-query',
+      'doh_server': 'https://doh.pub/dns-query',
+      'doh_server_ech': 'https://doh.pub/dns-query',
+      'doh_bootstrap_ips': ['1.12.12.12', '120.53.53.53'],
+      'doh_ech_bootstrap_ips': ['1.12.12.12', '120.53.53.53'],
       'prefer_ipv6': preferIpv6,
       'ipv6_auto': ipv6Auto,
       'timeout_secs': 30,
@@ -158,6 +175,11 @@ class EchProxyFfi {
       if (selectStateJson != null && selectStateJson.isNotEmpty)
         'select_state_json': selectStateJson,
       'share_measurements': false,
+      // atlas：CFluxDo 作者的公共 atlas 服务（无令牌），借用其预筛
+      // 的通用 Cloudflare 节点池 + 附带 ECH 钥匙；extra_covered_hosts
+      // 登记 atlas 主机本身，使拉表请求也走赢家节点 + ECH
+      'atlas_routes_url': 'https://atlas.1molchuan.top/v1/routes',
+      'extra_covered_hosts': ['atlas.1molchuan.top'],
       'public_doh': [
         {
           'url': 'https://doh.pub/dns-query',
@@ -165,12 +187,23 @@ class EchProxyFfi {
         },
         {
           'url': 'https://dns.alidns.com/dns-query',
-          'bootstrap_ips': ['223.5.5.5', '223.6.6.6'],
+          'bootstrap_ips': [
+            '223.5.5.5',
+            '223.6.6.6',
+            '2400:3200::1',
+            '2400:3200:baba::1',
+          ],
         },
       ],
       'preconnect_hosts': ['www.v2ex.com'],
-      // browser_tls 需原生库编译时开启 browser-tls 特性（BoringSSL 指纹
-      // 复刻）；本构建只开 ech 特性，故不传此项
+      // browser_tls：上游握手按 WebView 的 ClientHello 复刻
+      // （BoringSSL）。需原生库编译时开启 browser-tls 特性才生效，
+      // CI 已改 --features ech,browser-tls；若构建回退 ech-only，
+      // Rust 侧 cfg 掉此项、传了也无害。webview_user_agent 不传，
+      // 用内置模板
+      'browser_tls': true,
+      if (fingerprintCachePath != null && fingerprintCachePath.isNotEmpty)
+        'fingerprint_cache_path': fingerprintCachePath,
     });
     final configPtr = configJson.toNativeUtf8();
     try {

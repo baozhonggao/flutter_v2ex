@@ -117,8 +117,17 @@ const VENDOR_DOMAINS: &[&str] = &[
 ];
 /// 社区优选域名，低优先附加
 const COMMUNITY_DOMAINS: &[&str] = &["cf.090227.xyz", "skk.moe", "cloudflare.182682.xyz", "cf.877774.xyz"];
-/// 另查 HTTPS 记录当备用钥匙来源的域名
-const HTTPS_KEY_DOMAINS: &[&str] = &["icook.tw", "skk.moe", "japan.com"];
+/// 另查 HTTPS 记录当备用钥匙来源的域名。
+/// 2026-12-25 实测：原三家（icook.tw / skk.moe / japan.com）当时全无
+/// ech 记录，钥匙链在这一环断裂；cloudflare-ech.com 的 HTTPS 记录带
+/// ech（阿里 DoH 查也正确），故排到首位先查，原三家保留在后——它们
+/// 恢复带 ech 时仍可作第二把钥匙（收集逻辑找到 2 把即停）
+const HTTPS_KEY_DOMAINS: &[&str] = &[
+    "cloudflare-ech.com",
+    "icook.tw",
+    "skk.moe",
+    "japan.com",
+];
 /// 内置的公共 DoH 端点（厂商, URL）：全部用 IP 字面量，证书都带 IP SAN，完全不经系统 DNS。
 /// 每次查询对全部端点并发竞速，首个通过投毒检查的答案胜出；连不上的端点由 DoH 健康状态自动暂停
 const PUBLIC_DOH_ENDPOINTS: &[(&str, &str)] = &[
@@ -664,6 +673,13 @@ struct Inner {
     state: SelectState,
     phase: Phase,
     last_error: Option<String>,
+    /// 上一轮竞速的细分（仅诊断展示，不持久化）：候选数 / 实际探到的
+    /// 数 / 通过数 / 失败类型汇总（如 "timeout=12 tcp=3"）。
+    /// 候选 0 或钥匙 0 是收集层问题，候选多通过 0 看失败汇总
+    last_race_candidates: usize,
+    last_race_probed: usize,
+    last_race_passed: usize,
+    last_race_failure: Option<String>,
     current_sig: Option<String>,
     atlas_backoff_until: Option<Instant>,
     last_manual_race: Option<Instant>,
@@ -997,6 +1013,10 @@ impl Selector {
                 state,
                 phase: Phase::Idle,
                 last_error: None,
+                last_race_candidates: 0,
+                last_race_probed: 0,
+                last_race_passed: 0,
+                last_race_failure: None,
                 current_sig,
                 atlas_backoff_until: None,
                 last_manual_race: None,
@@ -1628,6 +1648,11 @@ impl Selector {
             "fail_streak": self.edge.winner_fail_streak(),
             "share": self.share.load(Ordering::Relaxed),
             "keys": inner.state.ech_keys.len(),
+            "ech_key_count": inner.state.ech_keys.len(),
+            "last_race_candidates": inner.last_race_candidates,
+            "last_race_probed": inner.last_race_probed,
+            "last_race_passed": inner.last_race_passed,
+            "last_race_failure": inner.last_race_failure,
             "network_sig": inner.current_sig,
             "custom": self.custom_status(&inner),
             // 正在竞速或校验（含不改阶段的后台竞速），界面用来显示「正在测试」
@@ -2735,6 +2760,20 @@ impl Selector {
                 }
             }
         }
+        // 钥匙兜底多端点竞速：主 DoH 也没给钥匙时，用公共 DoH 池查
+        // 目标站自己的 HTTPS 记录。公共池「从不查目标站」原本是为
+        // 候选防污染（怕被喂假 IP）；查 HTTPS 钥匙不同——
+        // accept_ech_answer 只接受带 ech 的应答，污染应答（无 ech、
+        // 异站 hint）会被拒，拿到的是 CF 全网同一套真钥匙，安全。
+        // 背景：2026-12-25 实测主 DoH（阿里）对 www.v2ex.com 的
+        // HTTPS 记录间歇污染且写负缓存，单端点钥匙链一断整轮竞速
+        // 直接判 "no ech key"；公共池里腾讯等端点实测稳定给真钥匙
+        if self.key_pool().is_empty() {
+            if let Some(key) = self.resolve_ech_key(PROBE_INNER_SNI).await {
+                info!("select: ech key recovered via public DoH pool fallback");
+                self.append_ech_key(&key, EchKeySource::HttpsRecord);
+            }
+        }
         (candidates, self.key_pool())
     }
 
@@ -2797,8 +2836,18 @@ impl Selector {
         timeouts: ProbeTimeouts,
         patient_retry: bool,
     ) {
+        // 诊断细分：首轮记候选数并清零；patient 重试轮只更新
+        // probed/passed，候选数保留首轮的（重试池是子集）
+        if patient_retry {
+            let mut inner = self.inner.lock();
+            inner.last_race_candidates = candidates.len();
+            inner.last_race_probed = 0;
+            inner.last_race_passed = 0;
+            inner.last_race_failure = None;
+        }
         if keys.is_empty() {
             warn!("select: no ech key available, falling back to tier 2");
+            self.inner.lock().last_race_failure = Some("no ech key".to_string());
             self.race_failed("no ech key");
             return;
         }
@@ -2820,6 +2869,7 @@ impl Selector {
         }
         if candidates.is_empty() {
             warn!("select: no candidates, falling back to tier 2");
+            self.inner.lock().last_race_failure = Some("no candidates".to_string());
             self.race_failed("no candidates");
             return;
         }
@@ -2983,6 +3033,11 @@ impl Selector {
         // 后台试自定义节点的那一轮：它们没通过就不动现在的赢家（换成池里别的地址只是白折腾，
         // 还可能翻到另一族、多过一次盾），只记下这个网络上它们不通
         if trigger == RaceTrigger::Custom && !custom_ok {
+            {
+                let mut inner = self.inner.lock();
+                inner.last_race_probed = all.len();
+                inner.last_race_passed = passes.len();
+            }
             if !passes.is_empty() {
                 self.record_custom_check(false, &all, timed_out);
                 self.push_state();
@@ -3019,6 +3074,16 @@ impl Selector {
                 summary.join(" "),
                 sample.join("; ")
             );
+            {
+                let mut inner = self.inner.lock();
+                inner.last_race_probed = all.len();
+                inner.last_race_passed = 0;
+                inner.last_race_failure = Some(if summary.is_empty() {
+                    "no candidate passed".to_string()
+                } else {
+                    summary.join(" ")
+                });
+            }
             let all_timeouts = !all.is_empty()
                 && all
                     .iter()
@@ -3095,6 +3160,9 @@ impl Selector {
             });
             inner.state.custom_entry = custom_entry;
             inner.state.network_sig = inner.current_sig.clone();
+            inner.last_race_probed = all.len();
+            inner.last_race_passed = passes.len();
+            inner.last_race_failure = None;
             inner.state.fail_streak = 0;
             inner.failed_at = None;
             inner.phase = Phase::Ready;
