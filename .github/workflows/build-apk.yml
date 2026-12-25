@@ -27,7 +27,7 @@ jobs:
       FLUTTER_VERSION: "3.32.0" # 与上游原 workflow 一致
       JAVA_VERSION: "17"
       NDK_VERSION: "27.0.12077973" # 与 android/app/build.gradle 的 ndkVersion 一致
-      RUST_TOOLCHAIN: "1.90.0" # 依赖 shadowsocks/time 要求 rustc >= 1.88
+      RUST_TOOLCHAIN: "1.96.0" # browser-tls 的 rama 0.5 要求 rustc >= 1.96（1.90 实测被拒）
       CARGO_NDK_VERSION: "3.5.4"
     steps:
       - name: 检出代码（含 fluxdo_doh 子模块）
